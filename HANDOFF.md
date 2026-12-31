@@ -1,5 +1,7 @@
 # Sprout · 触生开发交接
 
+独立项目 MemoryLink 的 Windows PCVR 结果见 [2026-12-30 测试交接](memory/HANDOFF.md)。该记录不改变 Sprout 的 Quest 真机验收状态。
+
 **下一步是 Quest 3 真机验证。** 0.2.0 已在 Unity 模拟桌面上跑通，Android 安装包已构建并通过签名验证。上次 ADB 没有检测到头显，尚无真机测试结果。对应的功能提交为 `5284d6c`，接手时用 `git status -sb` 和 `git log -1 --oneline` 确认当前状态。
 
 ## 产品目标与已定交互
