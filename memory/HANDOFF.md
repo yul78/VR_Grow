@@ -4,6 +4,46 @@
 
 **胡同场景推荐使用独立网格地面版 Converted/MeshLab/Start-Mesh.cmd。佩戴者已确认本次整体体验正常。** 保留流畅版作为点云对照。三环和首版合照均有佩戴者实测，合照退出异常。本报告仅记录 MemoryLink，不涉及 Sprout 的 Android 构建。
 
+## 新会话从这里接手
+
+**下一项是制作候选清单里的第二张照片。** 用户希望能像参考视频一样走进场景，尤其重视转头时地面稳定、前后景有视差、纹理清晰。第二张尚未开始生成或验收。先保留第一张可用的启动入口，无须重测三环。
+
+工作仓库为 `E:\VR`，分支 `main`。本项目的交接文件是 `E:\VR\memory\HANDOFF.md`。不要修改旁边的 Sprout。下文没有另行说明时，运行文件的相对路径均从 `E:\VR\memory\MemoryLink-PCVR-33fb359` 计算。这个解压目录在根仓库显示为未跟踪，属于已有本机工作区，勿整体暂存、清理或重新解压覆盖。GitHub 上的代码和记录不包含本机素材及构建。
+
+### 切换会话前核对过的本机状态
+
+- 桌面快捷方式 **走进记忆－老家胡同** 已创建并核对，指向 `Converted\MeshLab\Start-Mesh.cmd`。先进入有线 Quest Link，再双击快捷方式。它会加载指定原图、`Converted\Alley-Walls\scene.spz` 和独立播放器 `Converted\MeshLab\Build\MemoryLink.exe`。保留 `..\MeshProbe\Start-Mesh.ps1` 和原来目录结构。聚焦播放器后按 F 切换青色十字，I 切换沉浸，非沉浸时按空格重新定位。旧的 `Build\MemoryLink.exe` 和 `BuildSmoke` 均不用于这个快捷方式。
+- 交接时已通过 `Start-Mesh.ps1 -CheckOnly`，未重启播放器。上一次真机结果见下文「网格版后续有线 Link 实测」及本机 `Acceptance\Share-*.json` 中 `Review.Scene=MeshLab` 的报告。总体反馈为 `ReportedOK`，独立分项仍未逐一确认，保留 `NotCertified`。地面本身没有点云消散效果。
+- 使用 Unity 6000.0.62f1、Windows x64、D3D12、Meta OpenXR、RTX 4060 Laptop 和 Quest 3 有线 Link。编辑器位于 `D:\Unity\Hub\Editor\6000.0.62f1\Editor\Unity.exe`。显卡偏好按 EXE 路径保存，换路径后核实渲染器。交接时 E 盘约余 3.5 GiB，复制工程或重建前先核对磁盘余量。
+
+### 候选照片与起步命令
+
+本机 `Converted\shortlist-vr.txt` 有三行，内容相对于 `Converted`。已核对三张原图存在。保持清单和原图不变，尤其不要覆盖第一行对应的原图。
+
+| 行号 | 画面 | 进度 |
+|---|---|---|
+| 1 | 老家胡同，1280 × 1706 竖图 | 网格版已获得佩戴者整体确认 |
+| 2 | 蓝天下的草地、步道、行人与远处浅色建筑，1706 × 1280 横图 | 按清单顺序接着做这张 |
+| 3 | 建筑台阶上的毕业合照，近处有植物和人物，1706 × 1280 横图 | 留作后续候选 |
+
+以下 PowerShell 命令只读核对环境、定位第二张，并检查第一张的启动依赖。
+
+```powershell
+Set-Location -LiteralPath 'E:\VR\memory\MemoryLink-PCVR-33fb359'
+git status -sb
+$choices = Get-Content -LiteralPath 'Converted\shortlist-vr.txt'
+$nextPhoto = (Resolve-Path -LiteralPath (Join-Path 'Converted' $choices[1])).Path
+Get-Item -LiteralPath $nextPhoto, 'Converted\DepthTest\depth.onnx'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ..\MeshProbe\Start-Mesh.ps1 -Project . -Photo (Join-Path 'Converted' $choices[0]) -CheckOnly
+```
+
+### 第二张的实施建议
+
+1. 先查看 `$nextPhoto`。保留本机 Python 3.13、`Converted\DepthTest\deps` 和已校验的 ONNX 模型。每张照片单独生成深度和输出目录，勿复用胡同的深度缓存。个人试玩沿用本地处理方式，原照片、预览、模型、设备日志和 Share 文件均不上传。
+2. **不能直接把第二张传给胡同的启动脚本。** `..\corridor.py` 的尺寸、相机、墙面和地面区域针对胡同，`..\MeshProbe\Pavement.cs` 限制竖图尺寸，`Pavement.shader` 写死了相机投影，启动脚本也固定加载胡同墙面。新照片需单独标定横图视场与地平线，划分草地、步道、行人和建筑，避免把人物投影到地面。可沿用固定地面网格与高斯点云结合的方案，先评估草地起伏。使用独立场景、启动脚本及必要的独立构建，保留 MeshLab。
+3. 先做前移、转头、低头、左右视角的离线检查，关注近裁面超大点、地面漂移、人物重影和边缘空洞。旧的 `..\CorridorProof.cs` 与 `..\floor_check.py` 是胡同的诊断工具，检查范围和相机参数需要调整。上一轮亮度差下降时，佩戴者仍报告路面滑动和模糊，不能只靠该指标判断。
+4. 准备好后再通知用户戴头显。独立记录场景加载、显卡、双视图、帧耗时，以及佩戴者对双眼、运动稳定性与裸手的反馈。更新本文件，仅提交本次相关代码和脱敏记录，按仓库约定同步并核对远端提交号。
+
 ## 正式构建
 
 Unity 6000.0.62f1、Windows Build Support 和 Meta OpenXR 运行时检查通过。源包 259 项校验通过。Windows.ps1 的 Setup、Validate、Build 均有 MEMORY_OK，退出码 0。使用 Build/MemoryLink.exe（Windows x64、Development、OpenXR 自动初始化），未用 BuildSmoke 或备用诊断版验收。
