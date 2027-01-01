@@ -2,7 +2,7 @@
 
 2027-01-01 更新 · 源包 33fb359 · Quest 3 有线 Link
 
-**三环和首版合照均有佩戴者实测。合照退出异常。新胡同场景已完成本机离线检查，尚待头显验证。** 本报告仅记录 MemoryLink，不涉及 Sprout 的 Android 构建。
+**三环和首版合照均有佩戴者实测。合照退出异常。新胡同场景已取得头显双视图运行日志，待佩戴者确认。** 本报告仅记录 MemoryLink，不涉及 Sprout 的 Android 构建。
 
 ## 正式构建
 
@@ -51,6 +51,12 @@ py -3.13 -B Tools\preflight.py --scene Converted\Alley-Check\scene.spz
 
 使用 Unity 随附的 Mono 编译器，将 ../CorridorProof.cs 与 Assets/Core/MemoryData.cs 一起编译并引用 netstandard.dll 和播放器 Managed 目录内的 Newtonsoft.Json.dll。运行时将 MONO_PATH 指向该 Managed 目录，传入 scene.spz 和独立输出目录，可加 --move 生成 144 张 PPM 帧。
 
+## 胡同场景 · 首次头显会话
+
+使用正式 EXE 裸手模式和 Meta OpenXR，独立日志及 Share 快照留在本机 Acceptance。RTX 4060 Laptop、D3D12、744,513 点、preview=False。会话从 IDLE 进入 FOCUSED，单通道双视图，每眼 2064 × 2272，头部跟踪有效。启动初期 display=False 随后变为 True。
+
+截至启动后约 84 秒，XR Hands 已运行，左、右手分别有 103、9 次完整关节及指尖有效采样，双手同时有效为 0 次。日志有场景隐藏和恢复，尚无进入沉浸记录。以上仅为运行中快照，未确认佩戴者实际观感、触碰、帧率或退出结果。沿用本地 Share 记录的 NotCertified 状态。
+
 ## 下一步
 
-仅对新胡同场景做有线 Link 验证。检查两眼门框和墙面是否对齐、轻微侧移时近门与巷尾的相对位移、地面高度和裸手沉浸切换。另查独显、场景点数、持续帧率、退出是否正常。原图、场景数据、预览、模型、构建产物与原始日志仅保留在本机。
+继续本次胡同场景测试，确认两眼门框和墙面是否对齐、轻微侧移时近门与巷尾的相对位移、地面高度和裸手沉浸切换。另查持续帧率和退出是否正常。原图、场景数据、预览、模型、构建产物与原始日志仅保留在本机。
