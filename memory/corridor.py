@@ -20,7 +20,7 @@ VX, VY = 598., 390.
 WIDTH, LINES = 1280, 1706
 
 
-def infer(model, bgr):
+def infer(model, bgr, *, landscape=False):
     if hashlib.sha256(model.read_bytes()).hexdigest() != MODEL_SHA:
         raise ValueError('Expected the complete Depth Anything V2 Small ONNX model')
     options = ort.SessionOptions()
@@ -28,6 +28,8 @@ def infer(model, bgr):
     net = ort.InferenceSession(str(model), sess_options=options, providers=['CPUExecutionProvider'])
     results = []
     for size in ((518, 700), (672, 896)):
+        if landscape:
+            size = size[::-1]
         rgb = cv2.resize(bgr, size, interpolation=cv2.INTER_AREA)[:, :, ::-1]
         normalized = (rgb/255. - [.485, .456, .406]) / [.229, .224, .225]
         for step in (1, -1):
@@ -36,7 +38,7 @@ def infer(model, bgr):
             low, high = np.percentile(raw, [1, 99])
             if not high > low or not np.isfinite(raw).all():
                 raise ValueError('Invalid disparity')
-            results.append(cv2.resize((raw-low)/(high-low), (WIDTH, LINES),
+            results.append(cv2.resize((raw-low)/(high-low), bgr.shape[1::-1],
                                       interpolation=cv2.INTER_CUBIC))
     return np.mean(results, axis=0).astype('f')
 
@@ -318,7 +320,20 @@ def build(im, disp, step, light=False, stable=False, lane=False, walls=False):
     n = int(valid.sum()+sx.size)
     if not 0<n<=1000000:
         raise ValueError(f'Point budget exceeded: {n}')
-    coords = layers(pos,back)/PLAYER_SCALE
+    compressed, flags, meta = encode(layers(pos,back), layers(color,sky_color),
+        layers(alpha,sky_alpha), layers(scale,sky_scale), layers(q,sky_q),
+        np.r_[protected[valid],np.zeros(sx.size,bool)], [WIDTH,LINES])
+    centre = pos[(np.abs(pos[...,0])<.16)&(pos[...,2]>1.8)&(pos[...,2]<5)&(pos[...,1]<-1),1]
+    print(n,'points, protected',sum(flags),'road height percentiles',
+          np.percentile(-centre,[5,50,95]) if centre.size and not walls else 'external mesh')
+    return compressed, flags, meta
+
+
+def encode(pos, color, alpha, scale, q, protected, image_size):
+    n = len(pos)
+    if not 0 < n <= 1000000:
+        raise ValueError('Point budget exceeded')
+    coords = pos/PLAYER_SCALE
     coords[:,2] *= -1
     quant = np.rint(coords*4096).astype('<i4')
     if np.abs(quant).max()>=2**23:
@@ -327,22 +342,19 @@ def build(im, disp, step, light=False, stable=False, lane=False, walls=False):
         return np.rint(np.clip(x,0,255)).astype('u1').tobytes()
     blob = (struct.pack('<4sII4B',b'NGSP',2,n,0,12,0,0)
             +quant.view('u1').reshape(-1,4)[:,:3].tobytes()
-            +pack(layers(alpha,sky_alpha)*250)
-            +pack((layers(color,sky_color)[:,::-1]/255-.5)*(.15/.282094792)*255+127.5)
-            +pack((np.log(layers(scale,sky_scale).clip(5e-5))+10)*16)
-            +pack(layers(q,sky_q)*127.5+127.5))
+            +pack(alpha*250)
+            +pack((color[:,::-1]/255-.5)*(.15/.282094792)*255+127.5)
+            +pack((np.log(scale.clip(5e-5))+10)*16)
+            +pack(q*127.5+127.5))
     assert len(blob)==16+19*n
     compressed = gzip.compress(blob, compresslevel=5, mtime=0)
-    # Protect architectural edges from wind and thinning. No human mask needed.
-    flags = protected[valid].astype('u1').tobytes()+bytes(sx.size)
+
+    flags = protected.astype('u1').tobytes()
     sha = lambda b: hashlib.sha256(b).hexdigest()
     meta = dict(format='walk-into-memory.scene',version=1,cameraHeight=HEIGHT,
-                imageSize=[WIDTH,LINES], edgeFrame=[1,0,0,0,1,0,0,0,1,0,0,0,1,0,1,0,-.05,.05,-.05,.05,1.5,0,0,0],
+                imageSize=image_size, edgeFrame=[1,0,0,0,1,0,0,0,1,0,0,0,1,0,1,0,-.05,.05,-.05,.05,1.5,0,0,0],
                 wind=dict(ground=HEIGHT/PLAYER_SCALE,up=-1,stillBox=[-.05,.05,-.05,.05],stillDepth=4),
                 memoryPair=dict(count=n,spzSha256=sha(compressed),protectionSha256=sha(flags)))
-    centre = pos[(np.abs(pos[...,0])<.16)&(pos[...,2]>1.8)&(pos[...,2]<5)&(pos[...,1]<-1),1]
-    print(n,'points, protected',sum(flags),'road height percentiles',
-          np.percentile(-centre,[5,50,95]) if centre.size and not walls else 'external mesh')
     return compressed, flags, meta
 
 

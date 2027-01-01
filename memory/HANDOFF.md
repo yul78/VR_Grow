@@ -6,7 +6,7 @@
 
 ## 新会话从这里接手
 
-**下一项是制作候选清单里的第二张照片。** 用户希望能像参考视频一样走进场景，尤其重视转头时地面稳定、前后景有视差、纹理清晰。第二张尚未开始生成或验收。先保留第一张可用的启动入口，无须重测三环。
+**第二张草地步道已完成独立构建和离线复测，下一步是 Quest 3 有线 Link 佩戴验收。** 先进入 Link，正视前方，双击桌面「走进记忆－草地步道」。使用 Converted/MeadowLab/Start-Meadow.cmd 和 Converted/Meadow-Path，默认裸手。F 切换参照十字，I 切换沉浸，非沉浸时空格重新定位。胡同入口保留，无须重测三环。第三张尚未制作。
 
 工作仓库为 `E:\VR`，分支 `main`。本项目的交接文件是 `E:\VR\memory\HANDOFF.md`。不要修改旁边的 Sprout。下文没有另行说明时，运行文件的相对路径均从 `E:\VR\memory\MemoryLink-PCVR-33fb359` 计算。这个解压目录在根仓库显示为未跟踪，属于已有本机工作区，勿整体暂存、清理或重新解压覆盖。GitHub 上的代码和记录不包含本机素材及构建。
 
@@ -14,7 +14,7 @@
 
 - 桌面快捷方式 **走进记忆－老家胡同** 已创建并核对，指向 `Converted\MeshLab\Start-Mesh.cmd`。先进入有线 Quest Link，再双击快捷方式。它会加载指定原图、`Converted\Alley-Walls\scene.spz` 和独立播放器 `Converted\MeshLab\Build\MemoryLink.exe`。保留 `..\MeshProbe\Start-Mesh.ps1` 和原来目录结构。聚焦播放器后按 F 切换青色十字，I 切换沉浸，非沉浸时按空格重新定位。旧的 `Build\MemoryLink.exe` 和 `BuildSmoke` 均不用于这个快捷方式。
 - 交接时已通过 `Start-Mesh.ps1 -CheckOnly`，未重启播放器。上一次真机结果见下文「网格版后续有线 Link 实测」及本机 `Acceptance\Share-*.json` 中 `Review.Scene=MeshLab` 的报告。总体反馈为 `ReportedOK`，独立分项仍未逐一确认，保留 `NotCertified`。地面本身没有点云消散效果。
-- 使用 Unity 6000.0.62f1、Windows x64、D3D12、Meta OpenXR、RTX 4060 Laptop 和 Quest 3 有线 Link。编辑器位于 `D:\Unity\Hub\Editor\6000.0.62f1\Editor\Unity.exe`。显卡偏好按 EXE 路径保存，换路径后核实渲染器。交接时 E 盘约余 3.5 GiB，复制工程或重建前先核对磁盘余量。
+- 使用 Unity 6000.0.62f1、Windows x64、D3D12、Meta OpenXR、RTX 4060 Laptop 和 Quest 3 有线 Link。编辑器位于 `D:\Unity\Hub\Editor\6000.0.62f1\Editor\Unity.exe`。显卡偏好按 EXE 路径保存，换路径后核实渲染器。草地版完成后 E 盘约余 1.5 GiB，复制工程或重建前先核对磁盘余量。
 
 ### 候选照片与起步命令
 
@@ -23,7 +23,7 @@
 | 行号 | 画面 | 进度 |
 |---|---|---|
 | 1 | 老家胡同，1280 × 1706 竖图 | 网格版已获得佩戴者整体确认 |
-| 2 | 蓝天下的草地、步道、行人与远处浅色建筑，1706 × 1280 横图 | 按清单顺序接着做这张 |
+| 2 | 蓝天下的草地、步道、行人与远处浅色建筑，1706 × 1280 横图 | 独立网格版待真机确认 |
 | 3 | 建筑台阶上的毕业合照，近处有植物和人物，1706 × 1280 横图 | 留作后续候选 |
 
 以下 PowerShell 命令只读核对环境、定位第二张，并检查第一张的启动依赖。
@@ -37,12 +37,13 @@ Get-Item -LiteralPath $nextPhoto, 'Converted\DepthTest\depth.onnx'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ..\MeshProbe\Start-Mesh.ps1 -Project . -Photo (Join-Path 'Converted' $choices[0]) -CheckOnly
 ```
 
-### 第二张的实施建议
+### 草地步道 · 第二张离线结果
 
-1. 先查看 `$nextPhoto`。保留本机 Python 3.13、`Converted\DepthTest\deps` 和已校验的 ONNX 模型。每张照片单独生成深度和输出目录，勿复用胡同的深度缓存。个人试玩沿用本地处理方式，原照片、预览、模型、设备日志和 Share 文件均不上传。
-2. **不能直接把第二张传给胡同的启动脚本。** `..\corridor.py` 的尺寸、相机、墙面和地面区域针对胡同，`..\MeshProbe\Pavement.cs` 限制竖图尺寸，`Pavement.shader` 写死了相机投影，启动脚本也固定加载胡同墙面。新照片需单独标定横图视场与地平线，划分草地、步道、行人和建筑，避免把人物投影到地面。可沿用固定地面网格与高斯点云结合的方案，先评估草地起伏。使用独立场景、启动脚本及必要的独立构建，保留 MeshLab。
-3. 先做前移、转头、低头、左右视角的离线检查，关注近裁面超大点、地面漂移、人物重影和边缘空洞。旧的 `..\CorridorProof.cs` 与 `..\floor_check.py` 是胡同的诊断工具，检查范围和相机参数需要调整。上一轮亮度差下降时，佩戴者仍报告路面滑动和模糊，不能只靠该指标判断。
-4. 准备好后再通知用户戴头显。独立记录场景加载、显卡、双视图、帧耗时，以及佩戴者对双眼、运动稳定性与裸手的反馈。更新本文件，仅提交本次相关代码和脱敏记录，按仓库约定同步并核对远端提交号。
+- 本机单独做横图两种尺寸与水平翻转共四次推理。按建筑长边和行人眼高估计地平线 y ≈ 568 + 0.024(x − 853)，假设焦距 1310 像素、眼高 1.55 米。草地、步道用同一固定平面，保留纹理与多级过滤。高草起伏未重建。主要行人、车辆和部分树木按落地点分层，从地面纹理移除后沿行填补遮挡。远景用模型相对深度估计。人物侧面、树间空隙和远处小物体仍可能出现拉伸或接缝。侧面和脚下用原图延伸，有纹理重复，背后和头顶覆盖有限。
+- 412,371 点、71,439 个保护标记。原包 259 项预检、场景配对、工程解码、地面纹理哈希和启动检查通过。独立重跑推理后场景、标记、元数据和地面 PNG 一致。共享编码器改动后，用原深度缓存重算胡同墙面，三份场景数据一致。旧入口 CheckOnly 仍通过，旧快捷方式哈希未变。两张图的素材、缓存和构建均只保存在本机。
+- 单独初始化 MeadowLab。无图形模式验证 Prepare 失败，换 D3D12 后通过。最终 Unity Setup、Validate、Build 均有 MEMORY_OK。仅为新 EXE 添加高性能 GPU 偏好。未启动新播放器，显卡、双眼、地面对齐、帧耗时、手势与佩戴者感受待测，保留 NotCertified。
+- CorridorProof --meadow 按实际着色器在计算椭圆前剔除中心超出 1.6 倍裁剪范围的点，并近似合成固定地面。初版未模拟该剔除时转头会出现超大点。统一剔除后，侧向延伸改进前后右转 45° 的中央低覆盖像素从 109,364/460,800 降至 0。最终 11 个视角均无包围框超过画面 10% 的点，前移 1.95 米并左移 0.28 米时中央低覆盖为 5/460,800，其他均为 0。仅为 CPU 静态检查，地面用最近邻采样，未模拟双眼、实际过滤或运动稳定性。本机 preview.png 和 views.jpg 在 Meadow-Path 内。
+- 复现时按下文胡同副本步骤新建 Converted/MeadowLab，Setup 后运行 ..\MeshProbe\Install.ps1 -Project . -Meadow，再用 -force-d3d12 执行 Validate 和 Build。使用上文工作目录，设置 PYTHONPATH 为 Converted/DepthTest/deps，运行 py -3.13 -B ..\meadow.py Converted/Meadow-Path（要求新目录）。用 Tools/preflight.py --scene Converted/Meadow-Path/scene.spz 和 Converted\MeadowLab\Start-Meadow.cmd check 预检。按下文编译 CorridorProof，传入 scene.spz 所在路径、包含 ground.rgb 的同一目录和 --meadow。重试使用其他空目录，不覆盖已交付版本。
 
 ## 正式构建
 
@@ -152,4 +153,4 @@ py -3.13 -B Tools\preflight.py --scene Converted\Alley-Check\scene.spz
 
 ## 下一步
 
-后续以独立网格版为胡同场景基线。单张照片的边缘和头顶仍可能露黑或出现纹理重复，近距离细节有所减少。新照片应单独校准和复测。原图、场景数据、预览、模型、构建产物与原始日志仅保留在本机。
+进入草地步道后核对 Acceptance/MeadowMesh-*.log 中的渲染器、meshReady、floorAligned、双视图、追踪及连续 RENDER 窗口。请佩戴者确认左右转头时草地与青色十字是否一起滑动、侧移时近处行人与远楼的视差、步道清晰度和裸手交互。单独记录日志证据与现场反馈，保留胡同基线。

@@ -5,7 +5,7 @@ using UnityEngine;
 using UnityEngine.XR;
 using UnityEngine.InputSystem;
 
-// Only loaded for the isolated alley player with a local road texture.
+// Fixed ground shared by the isolated photo players.
 public sealed class Pavement : MonoBehaviour {
     Mesh plane;
     Material asphalt, paint;
@@ -33,8 +33,13 @@ public sealed class Pavement : MonoBehaviour {
     void Init(string path) {
         var bytes=File.ReadAllBytes(path);
         texture=new Texture2D(2,2,TextureFormat.RGBA32,true,false);
+#if MEADOW
+        if(!ImageConversion.LoadImage(texture,bytes,true) || texture.width!=1706 || texture.height!=1280)
+            throw new InvalidDataException("Expected the calibrated meadow texture");
+#else
         if(!ImageConversion.LoadImage(texture,bytes,true) || texture.width!=1280 || texture.height!=1706)
             throw new InvalidDataException("Expected the calibrated portrait source");
+#endif
         texture.wrapMode=TextureWrapMode.Clamp;
         texture.filterMode=FilterMode.Trilinear;
         texture.anisoLevel=8;
@@ -42,8 +47,13 @@ public sealed class Pavement : MonoBehaviour {
         asphalt=new Material(Resources.Load<Shader>("Pavement"));
         asphalt.mainTexture=texture;
         plane=new Mesh { name="Fixed road" };
+#if MEADOW
+        plane.vertices=new[]{new Vector3(-85,-Height,-3),new Vector3(-85,-Height,66),
+                             new Vector3(85,-Height,66),new Vector3(85,-Height,-3)};
+#else
         plane.vertices=new[]{new Vector3(-4,-Height,0),new Vector3(-4,-Height,32),
                              new Vector3(4,-Height,32),new Vector3(4,-Height,0)};
+#endif
         plane.triangles=new[]{0,1,2,0,2,3};
         plane.RecalculateBounds();
         gameObject.AddComponent<MeshFilter>().sharedMesh=plane;

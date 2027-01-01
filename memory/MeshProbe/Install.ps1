@@ -1,10 +1,11 @@
-param([Parameter(Mandatory=$true)][string]$Project)
+param([Parameter(Mandatory=$true)][string]$Project,[switch]$Meadow)
 $ErrorActionPreference='Stop'
 $src=(Resolve-Path -LiteralPath $Project).Path
 # The only write target is a separate, pre-initialized copy. Do not patch
 # the user's working Unity tree or an existing build.
-$dst=Join-Path $src 'Converted\MeshLab'
-foreach($path in @('Converted','Converted\MeshLab','Converted\MeshLab\Assets','Converted\MeshLab\Assets\Resources','Converted\MeshLab\Assets\Editor','Converted\MeshLab\Packages')){
+$lab=if($Meadow){"Converted\MeadowLab"}else{"Converted\MeshLab"}
+$dst=Join-Path $src $lab
+foreach($path in @('Converted',$lab,"$lab\Assets","$lab\Assets\Resources","$lab\Assets\Editor","$lab\Packages")){
     if((Get-Item -LiteralPath (Join-Path $src $path) -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Linked workspace'}
 }
 if(Test-Path -LiteralPath (Join-Path $dst 'Build\MemoryLink.exe')){throw 'Use a new test copy'}
@@ -18,7 +19,13 @@ function Set-ProbeSource([string]$name,[hashtable]$changes){
     [IO.File]::WriteAllText($target,$text)
 }
 Copy-Item -LiteralPath "$PSScriptRoot\Pavement.cs" -Destination "$dst\Assets\Pavement.cs"
-Copy-Item -LiteralPath "$PSScriptRoot\Pavement.shader" -Destination "$dst\Assets\Resources\Pavement.shader"
+$shader=if($Meadow){"Meadow.shader"}else{"Pavement.shader"}
+if($Meadow){
+    Copy-Item -LiteralPath "$PSScriptRoot\Start-Meadow.cmd" -Destination $dst
+    $file=Join-Path $dst "Assets\Pavement.cs"
+    [IO.File]::WriteAllText($file, "#define MEADOW`n"+[IO.File]::ReadAllText($file))
+}
+Copy-Item -LiteralPath "$PSScriptRoot\$shader" -Destination "$dst\Assets\Resources\Pavement.shader"
 Set-ProbeSource 'Assets\LinkProbe.cs' @{
     'CloudView view;'='CloudView view; Pavement pavement; bool wallScene;'
     'var argv=Environment.GetCommandLineArgs();'='var argv=Environment.GetCommandLineArgs(); pavement=Pavement.Attach(view.transform,argv);'

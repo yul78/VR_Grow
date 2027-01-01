@@ -7,6 +7,7 @@ using Memory;
 
 public static class CorridorProof {
     const double Scale = .42;
+    static byte[] meadow;
     static double Sq(double a) => a*a;
     static byte Encode(double value) {
         double s = value <= .0031308 ? 12.92*value : 1.055*Math.Pow(value,1/2.4)-.055;
@@ -28,8 +29,33 @@ public static class CorridorProof {
         }
         Array.Sort(depths,ids);
         var trans = new double[width*height];
+        var floorDepth = new double[trans.Length];
         var rgb = new double[3*trans.Length];
         for(int i=0;i<trans.Length;i++) trans[i]=1;
+        var background=meadow==null?null:new double[rgb.Length];
+        if(meadow!=null) {
+            double c=1/Math.Sqrt(1+Sq(72.0/1310)),s=c*72/1310,r=1/Math.Sqrt(1+Sq(.024));
+            for(int k=0;k<trans.Length;k++) {
+                double u=(k%width+.5-width*.5)/focal,v=(k/width+.5-height*.5)/focal;
+                double down=sn+cs*v, ahead=cs-sn*v;
+                if(down<=0)continue;
+                double dist=1.55/down;
+                double x=eye+dist*(cyaw*u+sy*ahead),z=forward+dist*(cyaw*ahead-sy*u);
+                if(z>66 || z< -3 || Math.Abs(x)>85 || dist>=100)continue;
+                double theta=Math.Atan2(Math.Abs(x),Math.Max(.0001,z)),extra=Math.Max(0,theta-.57);
+                double angle=theta-extra-.30*Math.Abs(Math.Sin(extra/.30)),radius=Math.Sqrt(x*x+z*z);
+                x=Math.Sign(x)*radius*Math.Sin(angle);
+                double folded=3+Math.Abs(radius*Math.Cos(angle)-3), b=c*1.55-s*folded, f=r*1310/(c*folded+s*1.55);
+                double px=853+f*(x-.024*b),py=640+f*(b+.024*x);
+                double dx=Math.Max(0,Math.Abs(px-853)-853),dy=Math.Max(0,Math.Abs(py-640)-640);
+                double t=Math.Min(1,Math.Max(0,(Math.Sqrt(Sq(dx/1706)+Sq(dy/1280))-.025)/.355));
+                if(t>=1)continue;
+                int a=(int)Math.Max(0,Math.Min(1705,px-2*Math.Sign(px-853)*dx));
+                int h=(int)Math.Max(0,Math.Min(1279,py-2*Math.Sign(py-640)*dy));
+                floorDepth[k]=dist;
+                for(int j=0;j<3;j++)background[3*k+j]=Linear(meadow[3*(h*1706+a)+j]/255.0)*(1-t*t*(3-2*t));
+            }
+        }
         var du=new double[3]; var dv=new double[3];
         double footprint=0;
         int large=0;
@@ -39,6 +65,8 @@ public static class CorridorProof {
             Point p=points[ids[i]];
             double right=Scale*p.x-eye, ahead=Scale*p.z-forward;
             double u=(cyaw*right-sy*ahead)/z,v=-(Scale*p.y*cs+(cyaw*ahead+sy*right)*sn)/z;
+            // MeadowLab's Memory.shader rejects these centers before projecting axes.
+            if(meadow!=null && (z>100 || Math.Abs(focal*u)>.8*width || Math.Abs(focal*v)>.8*height))continue;
             double cx=width*.5+focal*u,cy=height*.5+focal*v;
             double x=p.qx,y=p.qy,t=p.qz,w=p.qw;
             double a=0,b=0,c=0;
@@ -70,7 +98,7 @@ public static class CorridorProof {
                 double py=row+.5-cy;
                 for(int col=x0;col<=x1;col++) {
                     int k=row*width+col;
-                    if(trans[k]<.002)continue;
+                    if(trans[k]<.002 || (floorDepth[k]>0 && z>=floorDepth[k]))continue;
                     double px=col+.5-cx;
                     double d=(c*px*px-2*b*px*py+a*py*py)/det;
                     if(d>9)continue;
@@ -79,6 +107,10 @@ public static class CorridorProof {
                     rgb[k*3]+=r*weight;rgb[k*3+1]+=g*weight;rgb[k*3+2]+=blue*weight;
                 }
             }
+        }
+        for(int k=0;k<trans.Length;k++)if(floorDepth[k]>0) {
+            for(int j=0;j<3;j++)rgb[k*3+j]+=background[k*3+j]*trans[k];
+            trans[k]=0;
         }
         var bytes=new byte[rgb.Length];
         for(int i=0;i<rgb.Length;i++)bytes[i]=Encode(rgb[i]);
@@ -97,14 +129,21 @@ public static class CorridorProof {
     }
     public static void Main(string[] args) {
         if(args.Length<2 || args.Length>3 ||
-           (args.Length==3 && args[2]!="--move" && args[2]!="--near" && args[2]!="--floor"))
-            throw new ArgumentException("scene.spz output-directory [--move|--near|--floor]");
+           (args.Length==3 && args[2]!="--move" && args[2]!="--near" && args[2]!="--floor" && args[2]!="--meadow"))
+            throw new ArgumentException("scene.spz output-directory [--move|--near|--floor|--meadow]");
         SceneData scene=SceneData.Load(args[0]);
         if(scene.Preview||scene.IgnoredProtection||scene.protectedPoints==null)
             throw new InvalidDataException("Metadata or flags missing");
         Console.WriteLine("MemoryLink decoded {0} splats; flags accepted",scene.points.Length);
         string dir=args[1];
         Directory.CreateDirectory(dir);
+        if(args.Length==3 && args[2]=="--meadow") {
+            meadow=File.ReadAllBytes(Path.Combine(dir,"ground.rgb"));
+            if(meadow.Length!=1706*1280*3)throw new InvalidDataException("Ground size");
+            Render(scene.points,Path.Combine(dir,"source.ppm"),1100,825,845,0,0,3.15);
+            Render(scene.points,Path.Combine(dir,"turnLeft.ppm"),960,960,480,0,1.5,12,-45);
+            args[2]="--near";
+        }
         if(args.Length==3 && args[2]=="--floor") {
             Render(scene.points,Path.Combine(dir,"floorA.ppm"),1152,1008,760,-.12,.60,41,-12);
             Render(scene.points,Path.Combine(dir,"floorB.ppm"),1152,1008,760,.12,.78,41,12);
