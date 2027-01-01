@@ -87,6 +87,23 @@ py -3.13 -B Tools\preflight.py --scene Converted\Alley-Check\scene.spz
 
 **巷尾版佩戴者复测未通过。** 反馈整块地面左右平移，而且画面变模糊。离线亮度变化下降不能证明头动时场景稳定。保留流畅版作为清晰度对照，不用巷尾版替换它。三次不同版本的反馈及运行证据分别保存在本机 Acceptance 下的 Share 文件。
 
+## 独立网格路面实验
+
+在明确许可下单独初始化 Converted/MeshLab 并构建 Windows x64 OpenXR 测试播放器。没有替换原 Build、修改原 Unity 工程源码或改动 Sprout。仅为新 EXE 路径追加高性能 GPU 偏好。原巷尾播放器正常请求关闭后退出，未强制结束。
+
+本机入口为 Converted/MeshLab/Start-Mesh.cmd。有线 Link 中正视前方，观察三处青色十字与纹理和墙脚的相对位置。聚焦电脑窗口后按 F 可切换十字。十字是单独的网格，与地面共享场景坐标，只验证相对漂移，不能独立验证现实世界配准。若一起移动，需进一步核对追踪原点与实际地面。单张照片的边缘延伸仍是估算。
+
+- 从原图按固定相机内外参投影到写入深度的地面网格，纹理使用多级过滤，各向异性上限 8。超出画幅的近地面镜像延伸并淡出。仅将建筑等保留为点云，路面本身不再支持点云吹散或触碰消散。只在 XR 报告 Floor 原点且头高合理时对齐虚拟地面，否则仍用初始头部下方 1.55 米。未在头动时反复定位。
+- 用 15,000 个离线坐标检查投影与逆投影往返。Unity 6000.0.62f1 的 Setup、Validate、Build 均返回 MEMORY_OK，独立播放器验证通过。343,308 点配套校验及原包 259 项检查通过，纹理运行时从本机读取，未打包进游戏。
+
+### 复现测试副本
+
+1. 在原工程下新建空的 Converted/MeshLab，复制 Assets、Packages、ProjectSettings、Windows.ps1 到副本。仅对副本用 Unity 6000.0.62f1 执行 MemoryBuild.Setup，目标 StandaloneWindows64。
+2. 从原工程目录调用 `..\MeshProbe\Install.ps1 -Project .`。再对副本依次执行 MemoryBuild.Validate 与 MemoryBuild.Build。安装器不覆盖已有测试版 EXE。
+3. 用上文的本地原图与模型参数生成到新的 Converted/Alley-Walls，使用 `--step 3.45 --walls`。此场景移除了地面点，必须配合网格版。调用 `..\MeshProbe\Start-Mesh.ps1 -Project . -Photo $photo -CheckOnly` 检查，去掉 -CheckOnly 启动。将运行记录和头显观察分开保存。
+
+首次启动独立版已确认 RTX 4060 Laptop、D3D12、meshReady=True、mipmaps=11 和墙面点云载入。Windows 显示 USB 数据接口就绪，但启动约两分钟后 OpenXR 仍为 IDLE，display=False、tracked=False、stereo=False。此时不能确认双眼图像、实际地面对齐、帧耗时或稳定性。已记录独立 Share 快照。
+
 ## 下一步
 
-继续使用流畅版。单张照片的边缘和头顶仍可能露黑或出现纹理重复，近距离细节有所减少。新照片应单独校准和复测，后续可在渲染器增加近裁面投影保护。原图、场景数据、预览、模型、构建产物与原始日志仅保留在本机。
+优先确认独立网格版在有线 Link 下的双眼、地面高度、转头稳定性和帧耗时，以流畅版为清晰度对照。单张照片的边缘和头顶仍可能露黑或出现纹理重复，近距离细节有所减少。新照片应单独校准和复测。原图、场景数据、预览、模型、构建产物与原始日志仅保留在本机。

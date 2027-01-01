@@ -231,12 +231,12 @@ def ground_patch(im, lane=False):
     return p,color,alpha,scales/PLAYER_SCALE,np.zeros_like(p),np.ones_like(x,dtype=bool)
 
 
-def build(im, disp, step, light=False, stable=False, lane=False):
+def build(im, disp, step, light=False, stable=False, lane=False, walls=False):
     xs = axis(WIDTH,step,1600,1600)
     ys = axis(LINES,step,680,2150)
     x,y = np.meshgrid(xs,ys)
     pos,road = geometry(x,y,disp,light)
-    if lane:
+    if lane or walls:
         # Align the bases of the buildings to the plane without flattening
         # the eaves. Bounds come from rays, not the predicted depth.
         rx,ry,rz = rays(x,y)
@@ -283,7 +283,13 @@ def build(im, disp, step, light=False, stable=False, lane=False):
         scale,q = splats(pos,step,(dv.astype('f'),du.astype('f')))
         scale = np.minimum(scale*.775,gather(limit)[:,None]/PLAYER_SCALE)
         color,alpha,protected = gather(color),gather(alpha),gather(protected)
-        if stable:
+        if walls:
+            # The separate Unity mesh writes depth for the pavement. Remove
+            # the corresponding splats to avoid two surfaces at the same depth.
+            keep = ~gather(road & (along<31.55))
+            pos,color,alpha,scale,q,protected = [
+                a[keep] for a in (pos,color,alpha,scale,q,protected)]
+        elif stable:
             # Keep the outer apron, the door jambs and the distant lane.
             inside = (pos[:,0]>-1.61)&(pos[:,0]<1.415)&(pos[:,2]<4.63)
             if lane:
@@ -335,7 +341,8 @@ def build(im, disp, step, light=False, stable=False, lane=False):
                 wind=dict(ground=HEIGHT/PLAYER_SCALE,up=-1,stillBox=[-.05,.05,-.05,.05],stillDepth=4),
                 memoryPair=dict(count=n,spzSha256=sha(compressed),protectionSha256=sha(flags)))
     centre = pos[(np.abs(pos[...,0])<.16)&(pos[...,2]>1.8)&(pos[...,2]<5)&(pos[...,1]<-1),1]
-    print(n,'points, protected',sum(flags),'road height percentiles',np.percentile(-centre,[5,50,95]))
+    print(n,'points, protected',sum(flags),'road height percentiles',
+          np.percentile(-centre,[5,50,95]) if centre.size and not walls else 'external mesh')
     return compressed, flags, meta
 
 
@@ -348,9 +355,12 @@ def main():
     p.add_argument('--light',action='store_true',help='Reduce near-field overdraw for PCVR')
     p.add_argument('--stable-floor',action='store_true',help='Use a flat protected pavement in light mode')
     p.add_argument('--full-lane',action='store_true',help='Extend protected pavement to the far wall')
+    p.add_argument('--walls',action='store_true',help='Omit ground points for the separate mesh test')
     args = p.parse_args()
+    if args.walls and (args.stable_floor or args.full_lane):
+        p.error('Choose a mesh or a point floor')
     args.stable_floor |= args.full_lane
-    args.light |= args.stable_floor
+    args.light |= args.stable_floor or args.walls
     if args.step is None:
         args.step = 4 if args.light else 2.22
     if args.output.exists() or not 1.8<=args.step<=4:
@@ -358,7 +368,7 @@ def main():
     im = cv2.imdecode(np.fromfile(args.photo,dtype='u1'),cv2.IMREAD_COLOR)
     if im is None or im.shape[:2] != (LINES, WIDTH):
         p.error('Calibration requires the original portrait alley crop')
-    data,flags,meta = build(im,infer(args.model,im),args.step,args.light,args.stable_floor,args.full_lane)
+    data,flags,meta = build(im,infer(args.model,im),args.step,args.light,args.stable_floor,args.full_lane,args.walls)
     # Inherit the destination directory's Windows permissions. Publish SPZ
     # last so a partially written folder won't appear in the player picker.
     args.output.mkdir()
@@ -367,7 +377,7 @@ def main():
     pending = args.output/'scene.pending'
     pending.write_bytes(data)
     pending.rename(args.output/'scene.spz')
-    if (args.output.resolve().parents[1]/'Play.ps1').is_file():
+    if not args.walls and (args.output.resolve().parents[1]/'Play.ps1').is_file():
         (args.output/'Start-Alley.cmd').write_text(
             '@echo off\npushd "%~dp0..\\.." || exit /b 1\n'
             'set "check="\nif /I "%~1"=="check" set "check=-CheckOnly"\n'
