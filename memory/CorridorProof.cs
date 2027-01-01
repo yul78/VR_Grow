@@ -96,14 +96,22 @@ public static class CorridorProof {
         }
     }
     public static void Main(string[] args) {
-        if(args.Length<2 || args.Length>3 || (args.Length==3 && args[2]!="--move" && args[2]!="--near"))
-            throw new ArgumentException("scene.spz output-directory [--move|--near]");
+        if(args.Length<2 || args.Length>3 ||
+           (args.Length==3 && args[2]!="--move" && args[2]!="--near" && args[2]!="--floor"))
+            throw new ArgumentException("scene.spz output-directory [--move|--near|--floor]");
         SceneData scene=SceneData.Load(args[0]);
         if(scene.Preview||scene.IgnoredProtection||scene.protectedPoints==null)
             throw new InvalidDataException("Metadata or flags missing");
         Console.WriteLine("MemoryLink decoded {0} splats; flags accepted",scene.points.Length);
         string dir=args[1];
         Directory.CreateDirectory(dir);
+        if(args.Length==3 && args[2]=="--floor") {
+            Render(scene.points,Path.Combine(dir,"floorA.ppm"),1152,1008,760,-.12,.60,41,-12);
+            Render(scene.points,Path.Combine(dir,"floorB.ppm"),1152,1008,760,.12,.78,41,12);
+            Render(scene.points,Path.Combine(dir,"laneA.ppm"),1152,1008,950,-.12,.60,12,-5);
+            Render(scene.points,Path.Combine(dir,"laneB.ppm"),1152,1008,950,.12,.78,12,5);
+            return;
+        }
         Render(scene.points,Path.Combine(dir,"front.ppm"),1120,840,830,0,0,12);
         Render(scene.points,Path.Combine(dir,"left.ppm"),1120,840,830,-.30,.15,12);
         Render(scene.points,Path.Combine(dir,"right.ppm"),1120,840,830,.30,.15,12);

@@ -184,11 +184,69 @@ def splats(pos, step, tangents=None):
     return scale,q
 
 
-def build(im, disp, step, light=False):
+def ground_patch(im, lane=False):
+    # Uniform world-space samples. Invert rays() to fetch the photo exactly
+    # once for each fixed patch, including the border at the wall bases.
+    spacing = .007
+    x,z = np.meshgrid(np.arange(-1.62,1.43,spacing,dtype='f'),
+                      np.arange(.08,4.65,spacing,dtype='f'))
+    x[1::2] += spacing*.5
+    # Beyond the foreground, sample more coarsely along depth than across
+    # the lane. Cap spacing before the far end to keep coverage on turns.
+    scales = np.full(x.shape+(3,),[.0048,.00035,.0048],dtype='f')
+    if lane:
+        rows = []
+        t = float(z[-1,0])
+        while t < 31.5:
+            dz = min(.24,.013*(t/4.65)**2)
+            dx = .009*(t/4.65)
+            t += (dz+(rows[-1][2] if rows else spacing))*.5
+            rows.append((t,dx,dz))
+        strips = [np.arange(-1.62+.5*(i%2)*dx,1.43,dx,dtype='f')
+                  for i,(_,dx,_) in enumerate(rows)]
+        rz,dx,dz = np.repeat(np.asarray(rows,'f'),list(map(len,strips)),axis=0).T
+        x = np.concatenate([x.ravel(),*strips])[:,None]
+        z = np.concatenate((z.ravel(),rz))[:,None]
+        extra = np.stack((dx*.78,np.full_like(dx,.00045),dz*.76),axis=1)
+        scales = np.concatenate((scales.reshape(-1,3),extra))[:,None,:]
+    pitch = math.atan((LINES/2-VY)/FOCAL)
+    c,s = math.cos(pitch),math.sin(pitch)
+    k = (VX-WIDTH/2)*c/FOCAL
+    norm = math.sqrt(1+k*k)
+    u,rz = (x+k*z)/norm,(z-k*x)/norm
+    w = s*HEIGHT+c*rz
+    ix = WIDTH/2+FOCAL*u/w
+    iy = LINES/2+FOCAL*(c*HEIGHT-s*rz)/w
+    p = np.stack((x,np.full_like(x,-HEIGHT),z),axis=-1)
+    # Prefilter the texture to avoid subpixel speckle at high-contrast seams.
+    tex = cv2.GaussianBlur(im,(0,0),1.35)
+    if lane:
+        # Match the low-pass footprint of the sampled wall material on
+        # receding pavement. A hard texture boundary shimmers in motion.
+        mix = smooth((952-np.arange(LINES,dtype='f'))/180)[:,None,None]
+        tex = np.rint(tex*(1-mix)+cv2.GaussianBlur(im,(0,0),2.75)*mix).astype('u1')
+    parts = [surface_color(tex,ix[i:i+16000],iy[i:i+16000],p[i:i+16000],
+                           np.ones_like(x[i:i+16000],dtype=bool)) for i in range(0,len(x),16000)]
+    color,alpha = [np.concatenate(a) for a in zip(*parts)]
+    return p,color,alpha,scales/PLAYER_SCALE,np.zeros_like(p),np.ones_like(x,dtype=bool)
+
+
+def build(im, disp, step, light=False, stable=False, lane=False):
     xs = axis(WIDTH,step,1600,1600)
     ys = axis(LINES,step,680,2150)
     x,y = np.meshgrid(xs,ys)
     pos,road = geometry(x,y,disp,light)
+    if lane:
+        # Align the bases of the buildings to the plane without flattening
+        # the eaves. Bounds come from rays, not the predicted depth.
+        rx,ry,rz = rays(x,y)
+        along = rz*HEIGHT/np.maximum(ry,1e-6)
+        wall = np.maximum(-rx/1.59,rx/1.39)
+        floor = ry/HEIGHT
+        blend = smooth((along-3.7)/1.4)*smooth((36-along)/4)
+        blend *= smooth((floor/np.maximum(wall,1e-6)-.72)/.27)
+        target = np.stack((rx,-ry,rz),axis=-1)/np.maximum(wall,floor).clip(.01)[...,None]
+        pos = pos + blend[...,None]*(target-pos)
     color,alpha = surface_color(im,x,y,pos,road)
     protected = ((np.abs(road.astype('f')-cv2.blur(road.astype('f'),(7,7)))>.001) |
                  ((color[...,2]>color[...,1]*1.6)&(color[...,2]>90)) |
@@ -225,6 +283,16 @@ def build(im, disp, step, light=False):
         scale,q = splats(pos,step,(dv.astype('f'),du.astype('f')))
         scale = np.minimum(scale*.775,gather(limit)[:,None]/PLAYER_SCALE)
         color,alpha,protected = gather(color),gather(alpha),gather(protected)
+        if stable:
+            # Keep the outer apron, the door jambs and the distant lane.
+            inside = (pos[:,0]>-1.61)&(pos[:,0]<1.415)&(pos[:,2]<4.63)
+            if lane:
+                inside |= gather((along>=4.5)&(along<31.45))
+            keep = ~(gather(road)&inside)
+            def merge(a,b):
+                return np.concatenate((a[keep],b.reshape((-1,)+a.shape[1:])))
+            pos,color,alpha,scale,q,protected = [
+                merge(a,b) for a,b in zip((pos,color,alpha,scale,q,protected),ground_patch(im,lane))]
         pos,color,scale,q = [a[:,None,:] for a in (pos,color,scale,q)]
         alpha,protected = alpha[:,None],protected[:,None]
     else:
@@ -278,7 +346,11 @@ def main():
     p.add_argument('output',type=Path)
     p.add_argument('--step',type=float,help='Sampling pitch, default 4 in light mode, 2.22 otherwise')
     p.add_argument('--light',action='store_true',help='Reduce near-field overdraw for PCVR')
+    p.add_argument('--stable-floor',action='store_true',help='Use a flat protected pavement in light mode')
+    p.add_argument('--full-lane',action='store_true',help='Extend protected pavement to the far wall')
     args = p.parse_args()
+    args.stable_floor |= args.full_lane
+    args.light |= args.stable_floor
     if args.step is None:
         args.step = 4 if args.light else 2.22
     if args.output.exists() or not 1.8<=args.step<=4:
@@ -286,7 +358,7 @@ def main():
     im = cv2.imdecode(np.fromfile(args.photo,dtype='u1'),cv2.IMREAD_COLOR)
     if im is None or im.shape[:2] != (LINES, WIDTH):
         p.error('Calibration requires the original portrait alley crop')
-    data,flags,meta = build(im,infer(args.model,im),args.step,args.light)
+    data,flags,meta = build(im,infer(args.model,im),args.step,args.light,args.stable_floor,args.full_lane)
     # Inherit the destination directory's Windows permissions. Publish SPZ
     # last so a partially written folder won't appear in the player picker.
     args.output.mkdir()
