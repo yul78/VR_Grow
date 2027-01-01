@@ -17,26 +17,29 @@ public static class CorridorProof {
         System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Range(0,4097)),
         i=>Linear(i/4096.0));
     static void Render(Point[] points,string path,int width,int height,double focal,
-                       double eye,double forward,double pitch) {
+                       double eye,double forward,double pitch,double yaw=0) {
         double tilt=pitch*Math.PI/180, sn=Math.Sin(tilt), cs=Math.Cos(tilt);
+        double side=yaw*Math.PI/180, sy=Math.Sin(side), cyaw=Math.Cos(side);
         var ids = new int[points.Length];
         var depths = new double[ids.Length];
         for(int i=0;i<ids.Length;i++) {
             ids[i]=i;
-            depths[i]=cs*(Scale*points[i].z-forward)-sn*Scale*points[i].y;
+            depths[i]=cs*(cyaw*(Scale*points[i].z-forward)+sy*(Scale*points[i].x-eye))-sn*Scale*points[i].y;
         }
         Array.Sort(depths,ids);
         var trans = new double[width*height];
         var rgb = new double[3*trans.Length];
         for(int i=0;i<trans.Length;i++) trans[i]=1;
         var du=new double[3]; var dv=new double[3];
+        double footprint=0;
+        int large=0;
         for(int i=0;i<ids.Length;i++) {
             double z=depths[i];
-            if(z<.04) continue;
+            if(z<=.025) continue;
             Point p=points[ids[i]];
-            double u=(Scale*p.x-eye)/z,v=-(Scale*p.y*cs+(Scale*p.z-forward)*sn)/z;
+            double right=Scale*p.x-eye, ahead=Scale*p.z-forward;
+            double u=(cyaw*right-sy*ahead)/z,v=-(Scale*p.y*cs+(cyaw*ahead+sy*right)*sn)/z;
             double cx=width*.5+focal*u,cy=height*.5+focal*v;
-            if(cx< -width || cx>2*width || cy< -height || cy>2*height)continue;
             double x=p.qx,y=p.qy,t=p.qz,w=p.qw;
             double a=0,b=0,c=0;
             for(int j=0;j<3;j++) {
@@ -44,9 +47,10 @@ public static class CorridorProof {
                 double dy=j==0?2*(x*y+t*w):j==1?1-2*(x*x+t*t):2*(y*t-x*w);
                 double dz=j==0?2*(x*t-y*w):j==1?2*(y*t+x*w):1-2*(x*x+y*y);
                 double s=Scale*focal*(j==0?p.sx:j==1?p.sy:p.sz)/z;
-                double dd=dz*cs-dy*sn;
-                du[j]=s*(dx-u*dd);
-                dv[j]=s*(-dy*cs-dz*sn-v*dd);
+                double az=cyaw*dz+sy*dx;
+                double dd=az*cs-dy*sn;
+                du[j]=s*(cyaw*dx-sy*dz-u*dd);
+                dv[j]=s*(-dy*cs-az*sn-v*dd);
                 a+=Sq(du[j]);b+=du[j]*dv[j];c+=Sq(dv[j]);
             }
             double det=a*c-b*b;
@@ -55,6 +59,12 @@ public static class CorridorProof {
             int x0=Math.Max(0,(int)Math.Floor(cx-rw)),x1=Math.Min(width-1,(int)(cx+rw));
             int y0=Math.Max(0,(int)Math.Floor(cy-rh)),y1=Math.Min(height-1,(int)(cy+rh));
             if(x1<x0||y1<y0)continue;
+            // Clipped ellipse bounding boxes, a geometric proxy for overlap.
+            // Count off-screen centers too, especially near the eye plane.
+            double box=Math.Max(0,Math.Min(width,cx+rw)-Math.Max(0,cx-rw))
+                      *Math.Max(0,Math.Min(height,cy+rh)-Math.Max(0,cy-rh));
+            footprint+=box;
+            if(box>width*height*.1)large++;
             double r=Gamma[(int)(p.r*4096+.5)],g=Gamma[(int)(p.g*4096+.5)],blue=Gamma[(int)(p.b*4096+.5)];
             for(int row=y0;row<=y1;row++) {
                 double py=row+.5-cy;
@@ -78,15 +88,16 @@ public static class CorridorProof {
                 area++;
                 if(trans[j*width+i]>.5)missing++;
             }
-        Console.WriteLine("{0}: central low-coverage pixels {1}/{2}",Path.GetFileName(path),missing,area);
+        Console.WriteLine("{0}: central low-coverage pixels {1}/{2}, box area / frame {3:F2}, large boxes {4}",
+                          Path.GetFileName(path),missing,area,footprint/(width*height),large);
         using(var f=File.Create(path)) {
             var header=System.Text.Encoding.ASCII.GetBytes("P6\n"+width+" "+height+"\n255\n");
             f.Write(header,0,header.Length); f.Write(bytes,0,bytes.Length);
         }
     }
     public static void Main(string[] args) {
-        if(args.Length<2 || args.Length>3 || (args.Length==3 && args[2]!="--move"))
-            throw new ArgumentException("scene.spz output-directory [--move]");
+        if(args.Length<2 || args.Length>3 || (args.Length==3 && args[2]!="--move" && args[2]!="--near"))
+            throw new ArgumentException("scene.spz output-directory [--move|--near]");
         SceneData scene=SceneData.Load(args[0]);
         if(scene.Preview||scene.IgnoredProtection||scene.protectedPoints==null)
             throw new InvalidDataException("Metadata or flags missing");
@@ -97,7 +108,14 @@ public static class CorridorProof {
         Render(scene.points,Path.Combine(dir,"left.ppm"),1120,840,830,-.30,.15,12);
         Render(scene.points,Path.Combine(dir,"right.ppm"),1120,840,830,.30,.15,12);
         Render(scene.points,Path.Combine(dir,"forward.ppm"),1120,840,830,0,1.0,10);
-        if(args.Length==3) {
+        if(args.Length==3 && args[2]=="--near") {
+            Render(scene.points,Path.Combine(dir,"near.ppm"),960,960,480,0,.85,6);
+            Render(scene.points,Path.Combine(dir,"down.ppm"),960,960,480,.1,1.1,38);
+            Render(scene.points,Path.Combine(dir,"deep.ppm"),960,960,480,-.28,1.95,2);
+            Render(scene.points,Path.Combine(dir,"turn.ppm"),960,960,480,0,1.5,12,45);
+            Render(scene.points,Path.Combine(dir,"tilt.ppm"),960,960,480,0,1.05,40,35);
+        }
+        if(args.Length==3 && args[2]=="--move") {
             // 6 seconds at 24 fps. Move the viewpoint through the original
             // Gaussian cloud, including a short lateral baseline.
             Parallel.For(0,144,new ParallelOptions { MaxDegreeOfParallelism=4 },i=>{

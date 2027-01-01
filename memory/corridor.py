@@ -73,7 +73,7 @@ def sample(raw, x, y):
                      borderMode=cv2.BORDER_REPLICATE)
 
 
-def geometry(x, y, depth):
+def geometry(x, y, depth, light=False):
     rx, ry, rz = rays(x, y)
     floor = ry/HEIGHT
     # Sample the road centre. Fit the scale and shift of relative inverse depth
@@ -95,6 +95,9 @@ def geometry(x, y, depth):
     # Preserve learned relief on steps, eaves and the buildings beyond the alley.
     road = smooth((floor-walls)*45)
     detail = .65-.51*road
+    if light:
+        # Keep local relief without the large, noisy slopes at the crop.
+        detail *= .15+.85*smooth((.38-plane)/.23)
     residual = np.clip(ai-plane, -.095, .095)
     inv = plane + residual*detail*interior
     horizon = smooth((.15-plane)/.10)
@@ -151,10 +154,10 @@ def dot(a,b):
     return (a*b).sum(axis=-1)
 
 
-def splats(pos, step):
+def splats(pos, step, tangents=None):
     # Diagonalize the two tangent derivatives. Each ellipse follows the actual
     # local surface. Cap long axes at discontinuities to avoid foreground streaks.
-    v, u = np.gradient(pos, axis=(0,1))
+    v, u = np.gradient(pos, axis=(0,1)) if tangents is None else tangents
     theta = .5*np.arctan2(2*dot(u,v),dot(u,u)-dot(v,v))
     c,s = np.cos(theta)[...,None],np.sin(theta)[...,None]
     major, minor = c*u+s*v, s*u-c*v
@@ -181,13 +184,51 @@ def splats(pos, step):
     return scale,q
 
 
-def build(im, disp, step):
+def build(im, disp, step, light=False):
     xs = axis(WIDTH,step,1600,1600)
     ys = axis(LINES,step,680,2150)
     x,y = np.meshgrid(xs,ys)
-    pos,road = geometry(x,y,disp)
+    pos,road = geometry(x,y,disp,light)
     color,alpha = surface_color(im,x,y,pos,road)
-    scale,q = splats(pos,step)
+    protected = ((np.abs(road.astype('f')-cv2.blur(road.astype('f'),(7,7)))>.001) |
+                 ((color[...,2]>color[...,1]*1.6)&(color[...,2]>90)) |
+                 (pos[...,2]<2.4))
+    if light:
+        # A Gaussian with 3 sigma along the view axis approaching the near
+        # plane can cover the entire view even when its center is far offscreen.
+        # Bound all axes in the intended walking area before SPZ quantization.
+        # Include turns up to 45 degrees and downward head motion. The
+        # horizon stays coarse because those splats are far from the walk.
+        margin = pos[...,2]-np.abs(pos[...,0])-np.abs(pos[...,1])*1.1
+        limit = .0077+.05*smooth((margin-1.9)/.7)
+        limit += .48*smooth((pos[...,2]-6.0)/7)
+        # Subdivide sparse patches along the original surface tangents.
+        # Clamping a single wide ellipse otherwise leaves a visible grid.
+        v,u = np.gradient(pos, axis=(0,1))
+        outer = np.maximum.reduce([-x,x-WIDTH,-y,y-LINES])
+        density = .5-.14*smooth((outer-160)/650)
+        def divisions(tangent):
+            length = np.linalg.norm(tangent,axis=-1)
+            # Never interpolate across a sky/roof depth discontinuity.
+            split = (length<.12)&(limit<.04)
+            return np.where(split,np.ceil(length*density/limit),1).clip(1,5).astype('i')
+        nx,ny = divisions(u),divisions(v)
+        counts = (nx*ny).ravel()
+        ids = np.repeat(np.arange(counts.size),counts)
+        slot = np.arange(len(ids)) - (np.cumsum(counts)-counts)[ids]
+        def gather(a):
+            return a.reshape((-1,)+a.shape[2:])[ids]
+        nx,ny = gather(nx),gather(ny)
+        du,dv = gather(u)/nx[:,None],gather(v)/ny[:,None]
+        pos = (gather(pos) + du*(slot%nx+.5-.5*nx)[:,None] +
+               dv*(slot//nx+.5-.5*ny)[:,None]).astype('f')
+        scale,q = splats(pos,step,(dv.astype('f'),du.astype('f')))
+        scale = np.minimum(scale*.775,gather(limit)[:,None]/PLAYER_SCALE)
+        color,alpha,protected = gather(color),gather(alpha),gather(protected)
+        pos,color,scale,q = [a[:,None,:] for a in (pos,color,scale,q)]
+        alpha,protected = alpha[:,None],protected[:,None]
+    else:
+        scale,q = splats(pos,step)
     valid = (alpha>.018)&(pos[...,2]>.06)
     if not all(np.isfinite(t).all() for t in (pos,color,scale,q)):
         raise ValueError('Invalid splat')
@@ -219,15 +260,13 @@ def build(im, disp, step):
     assert len(blob)==16+19*n
     compressed = gzip.compress(blob, compresslevel=5, mtime=0)
     # Protect architectural edges from wind and thinning. No human mask needed.
-    flags = ((np.abs(road.astype('f')-cv2.blur(road.astype('f'),(7,7)))>.001) |
-             ((color[...,2]>color[...,1]*1.6)&(color[...,2]>90)) |
-             (pos[...,2]<2.4))[valid].astype('u1').tobytes()+bytes(sx.size)
+    flags = protected[valid].astype('u1').tobytes()+bytes(sx.size)
     sha = lambda b: hashlib.sha256(b).hexdigest()
     meta = dict(format='walk-into-memory.scene',version=1,cameraHeight=HEIGHT,
                 imageSize=[WIDTH,LINES], edgeFrame=[1,0,0,0,1,0,0,0,1,0,0,0,1,0,1,0,-.05,.05,-.05,.05,1.5,0,0,0],
                 wind=dict(ground=HEIGHT/PLAYER_SCALE,up=-1,stillBox=[-.05,.05,-.05,.05],stillDepth=4),
                 memoryPair=dict(count=n,spzSha256=sha(compressed),protectionSha256=sha(flags)))
-    centre = pos[(np.abs(x-640)<52)&(y>650)&(y<1450),1]
+    centre = pos[(np.abs(pos[...,0])<.16)&(pos[...,2]>1.8)&(pos[...,2]<5)&(pos[...,1]<-1),1]
     print(n,'points, protected',sum(flags),'road height percentiles',np.percentile(-centre,[5,50,95]))
     return compressed, flags, meta
 
@@ -237,14 +276,17 @@ def main():
     p.add_argument('photo',type=Path)
     p.add_argument('model',type=Path)
     p.add_argument('output',type=Path)
-    p.add_argument('--step',type=float,default=2.22)
+    p.add_argument('--step',type=float,help='Sampling pitch, default 4 in light mode, 2.22 otherwise')
+    p.add_argument('--light',action='store_true',help='Reduce near-field overdraw for PCVR')
     args = p.parse_args()
+    if args.step is None:
+        args.step = 4 if args.light else 2.22
     if args.output.exists() or not 1.8<=args.step<=4:
         p.error('Use a new output directory and a sampling step from 1.8 to 4')
     im = cv2.imdecode(np.fromfile(args.photo,dtype='u1'),cv2.IMREAD_COLOR)
     if im is None or im.shape[:2] != (LINES, WIDTH):
         p.error('Calibration requires the original portrait alley crop')
-    data,flags,meta = build(im,infer(args.model,im),args.step)
+    data,flags,meta = build(im,infer(args.model,im),args.step,args.light)
     # Inherit the destination directory's Windows permissions. Publish SPZ
     # last so a partially written folder won't appear in the player picker.
     args.output.mkdir()
